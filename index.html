@@ -112,6 +112,10 @@
   .toolbar { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 10px; }
   .vl-history-card { position: relative; padding-right: 40px; }
+  .splits-details { margin-top: 6px; font-size: 0.85rem; }
+  .splits-details summary { cursor: pointer; color: var(--muted); }
+  .splits-table { border-collapse: collapse; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .splits-table td { padding: 1px 10px 1px 0; }
   .vl-del { position: absolute; top: 10px; right: 10px; border: none; background: transparent; color: var(--muted); font-size: 1.05rem; padding: 4px 6px; cursor: pointer; }
   .vl-del:active { color: var(--danger); }
   .card-title { font-weight: 700; font-size: 1.05rem; margin-bottom: 4px; }
@@ -555,7 +559,7 @@
     </div>
     <div class="tool-grid" id="homeToolGrid"></div>
     <p class="hint">Reihenfolge ändern: Box lange drücken und ziehen – oder unter ⚙️ Einstellungen.</p>
-    <div id="appVersionLabel" class="version-label">v2026-11-17.1</div>
+    <div id="appVersionLabel" class="version-label">v2026-11-22.1</div>
     <nav class="bottom-nav" aria-label="Hauptnavigation">
       <button id="homeClassesBtn"><span class="ic">👥</span><span>Klassen</span></button>
       <button id="homeVerlaufBtn"><span class="ic">📊</span><span>Leistungen</span></button>
@@ -575,6 +579,7 @@
           <button id="lf_exportBtn">📤 Ergebnisse exportieren</button>
           <button id="lf_resetTimerBtn">⏱ Timer auf 12:00 zurücksetzen</button>
           <button id="lf_resetLapsBtn" class="danger">↺ Alle Runden zurücksetzen</button>
+          <button id="lf_clearAllBtn" class="danger">✕ Neuer Lauf (alle Läufer entfernen)</button>
         </div>
       </div>
     </div>
@@ -607,6 +612,7 @@
           <button id="sw_exportBtn">📤 Ergebnisse exportieren</button>
           <button id="sw_resetResultsBtn" class="danger">↺ Ergebnisse zurücksetzen</button>
           <button id="sw_clearLanesBtn" class="danger">✕ Bahnen leeren</button>
+          <button id="sw_clearAllBtn" class="danger">✕ Alle Schwimmer entfernen</button>
         </div>
       </div>
     </div>
@@ -721,6 +727,7 @@
         <button class="btn btn-secondary more-btn" title="Weitere Aktionen" aria-label="Weitere Aktionen">⋯</button>
         <div class="more-menu hidden">
           <button id="ms_resetAllBtn" class="danger">↺ Alle Stoppuhren zurücksetzen</button>
+          <button id="ms_clearAllBtn" class="danger">✕ Alle Stoppuhren entfernen</button>
         </div>
       </div>
     </div>
@@ -2007,11 +2014,12 @@ function displayNameFor(sid) {
 }
 // key (optional): identifiziert die Quelle (z.B. Prüfung + Versuch). Wird dieselbe Quelle erneut gespeichert,
 // ersetzt der neue Eintrag den alten – sonst stünde nach einer Korrektur die alte Note weiter in den Leistungen.
-function pushHistory(person, tool, label, detail, key) {
+// extra (optional): zusätzliche Felder, z.B. splits = { unit: "Runde", laps: [{ d: Rundenzeit s, c: Laufzeit s }] }
+function pushHistory(person, tool, label, detail, key, extra) {
   const { sid, name } = personOf(person);
   if (!sid || !name) return;
   if (!history[sid]) history[sid] = [];
-  const entry = { id: uid(), date: todayISO(), name, tool, label, detail };
+  const entry = { id: uid(), date: todayISO(), name, tool, label, detail, ...(extra || {}) };
   if (key) {
     entry.key = key;
     const old = history[sid].find(en => en.key === key);
@@ -2098,8 +2106,24 @@ function renderVlHistoryFor(sid) {
       <button class="vl-del" data-action="delete-history" data-id="${escapeHtml(en.id)}" title="Löschen">✕</button>
       <div class="card-title">${formatDateDE(en.date)} · ${escapeHtml(en.label)}</div>
       <div class="card-sub">${escapeHtml(en.detail)}</div>
+      ${splitsDetailsHtml(en.splits)}
     </div>
   `).join("");
+}
+/* ---- Zwischenzeiten (Lauf: Runden, Schwimmen: Längen) ---- */
+function fmtSplitSec(s) {
+  if (typeof s !== "number" || !isFinite(s)) return "–";
+  const m = Math.floor(s / 60), r = s - m * 60;
+  return `${m}:${r < 10 ? "0" : ""}${r.toFixed(1)}`;
+}
+function splitsListHtml(splits) {
+  if (!splits || !Array.isArray(splits.laps) || splits.laps.length === 0) return "";
+  const rows = splits.laps.map((l, i) => `<tr><td>${escapeHtml(splits.unit)} ${i + 1}</td><td style="text-align:right;"><b>${fmtSplitSec(l.d)}</b></td><td style="text-align:right; color:var(--muted);">${l.c != null ? "bei " + fmtSplitSec(l.c) : ""}</td></tr>`).join("");
+  return `<table class="splits-table">${rows}</table>`;
+}
+function splitsDetailsHtml(splits) {
+  if (!splits || !Array.isArray(splits.laps) || splits.laps.length === 0) return "";
+  return `<details class="splits-details"><summary>⏱ ${splits.laps.length} Zwischenzeiten</summary>${splitsListHtml(splits)}</details>`;
 }
 
 /* ---- Verlauf: Disziplin-Übersicht (Tabelle pro Datum) ---- */
@@ -2238,13 +2262,43 @@ let laufTimerEndAt = null; // Zielzeitpunkt (ms) – Restzeit wird aus der echte
 // Kreuzlauf auf dem Volleyballfeld: Einheit sind Runden. Wegen der Richtungswechsel ist die Strecke nicht mit einem
 // freien Lauf (Cooper/Finnenbahn) vergleichbar – Meter werden deshalb nur als grobe Orientierung im Detailfenster gezeigt.
 const LAUF_LAP_METERS_APPROX = 60;
-function laufSave() { saveJSON(LAUF_STORAGE_KEY, { runners, laufTimerRemaining, laufTimerEndAt: laufTimerRunning ? laufTimerEndAt : null }); }
+let laufSavedSig = null; // Stand der zuletzt in die Leistungen übernommenen Resultate → Warnung vor «Neuer Lauf»
+function laufSig() { return JSON.stringify(runners.map(r => [r.sid || r.name, r.laps])); }
+function laufSave() { saveJSON(LAUF_STORAGE_KEY, { runners, laufTimerRemaining, laufTimerEndAt: laufTimerRunning ? laufTimerEndAt : null, laufSavedSig }); }
+// Gelaufene Zeit seit Start (s, 1 Nachkommastelle); null, wenn die Uhr noch nie gestartet wurde
+function laufElapsedNow() {
+  const remMs = laufTimerRunning ? Math.max(0, laufTimerEndAt - Date.now()) : laufTimerRemaining * 1000;
+  const el = LAUF_TIMER_SECONDS - remMs / 1000;
+  return el > 0 ? Math.round(el * 10) / 10 : null;
+}
+function laufPushLap(r) {
+  if (!r.lapTimestamps) r.lapTimestamps = [];
+  if (!r.lapElapsed) r.lapElapsed = [];
+  // Ältere Einträge ohne lapElapsed auffüllen, damit die Indizes übereinstimmen
+  while (r.lapElapsed.length < r.lapTimestamps.length) r.lapElapsed.unshift(null);
+  r.lapTimestamps.push(Date.now());
+  r.lapElapsed.push(laufElapsedNow());
+}
+// Rundenzeiten: aus der Laufzeit (genau, inkl. 1. Runde); sonst aus den Tipp-Zeitpunkten (1. Runde unbekannt)
+function laufSplits(r) {
+  const ts = r.lapTimestamps || [], el = r.lapElapsed || [];
+  const laps = ts.map((t, i) => {
+    const c = typeof el[i] === "number" ? el[i] : null;
+    const cPrev = i === 0 ? 0 : (typeof el[i - 1] === "number" ? el[i - 1] : null);
+    let d = null;
+    if (c != null && cPrev != null) d = Math.round((c - cPrev) * 10) / 10;
+    else if (i > 0) d = Math.round((t - ts[i - 1]) / 100) / 10;
+    return { d, c };
+  });
+  return { unit: "Runde", laps };
+}
 function laufResultText(laps) { return `${laps} Runden`; }
 function laufLoad() {
   const data = loadJSON(LAUF_STORAGE_KEY, null);
   if (!data) return;
   if (Array.isArray(data.runners)) runners = data.runners;
   if (typeof data.laufTimerRemaining === "number") laufTimerRemaining = data.laufTimerRemaining;
+  if (typeof data.laufSavedSig === "string") laufSavedSig = data.laufSavedSig;
   // Lief der Timer beim Schliessen/Neuladen noch, läuft er nahtlos weiter
   if (typeof data.laufTimerEndAt === "number") {
     laufTimerRemaining = Math.max(0, Math.ceil((data.laufTimerEndAt - Date.now()) / 1000));
@@ -2311,7 +2365,7 @@ function resetLaufTimer() { pauseLaufTimer(); laufTimerRemaining = LAUF_TIMER_SE
 function addRunner(name) {
   if (!name.trim()) return;
   if (runners.length >= LAUF_MAX_RUNNERS) { openConfirm("Maximal " + LAUF_MAX_RUNNERS + " Läufer möglich.", null, null, "OK"); return; }
-  runners.push({ id: uid(), name: name.trim(), laps: 0, lapTimestamps: [], lastTapAt: null });
+  runners.push({ id: uid(), name: name.trim(), laps: 0, lapTimestamps: [], lapElapsed: [], lastTapAt: null });
   renderLaufList(); laufSave();
 }
 function removeRunner(id) { runners = runners.filter(r => String(r.id) !== String(id)); renderLaufList(); laufSave(); }
@@ -2319,8 +2373,7 @@ function tapLapPlus(id) {
   const r = runners.find(r => String(r.id) === String(id));
   if (!r) return;
   r.laps++;
-  if (!r.lapTimestamps) r.lapTimestamps = [];
-  r.lapTimestamps.push(Date.now());
+  laufPushLap(r);
   r.lastTapAt = Date.now();
   renderLaufList(); laufSave();
 }
@@ -2329,17 +2382,22 @@ function tapLapMinus(id) {
   if (!r || r.laps <= 0) return;
   r.laps--;
   if (r.lapTimestamps && r.lapTimestamps.length) r.lapTimestamps.pop();
+  if (r.lapElapsed && r.lapElapsed.length) r.lapElapsed.pop();
   r.lastTapAt = null;
   renderLaufList(); laufSave();
 }
 function addLapAll() {
-  runners.forEach(r => { r.laps++; if (!r.lapTimestamps) r.lapTimestamps = []; r.lapTimestamps.push(Date.now()); });
+  runners.forEach(r => { r.laps++; laufPushLap(r); });
   renderLaufList(); laufSave();
 }
 function sortRunners() { runners.sort((a, b) => b.laps - a.laps); renderLaufList(); laufSave(); }
 function resetAllLaps() {
-  runners.forEach(r => { r.laps = 0; r.lapTimestamps = []; r.lastTapAt = null; });
+  runners.forEach(r => { r.laps = 0; r.lapTimestamps = []; r.lapElapsed = []; r.lastTapAt = null; });
   renderLaufList(); laufSave();
+}
+function clearLauf() {
+  runners = []; laufSavedSig = null;
+  resetLaufTimer(); renderLaufList(); laufSave();
 }
 function renderLaufList() {
   const listEl = document.getElementById("lf_list");
@@ -2418,13 +2476,9 @@ document.getElementById("lfIntervalRemoveBtn").addEventListener("click", () => {
 function showLfDetails(id) {
   const r = runners.find(rr => String(rr.id) === String(id));
   if (!r) return;
-  const ts = r.lapTimestamps || [];
-  let html;
-  if (ts.length < 2) html = `<p style="color:var(--muted);">${r.laps} Runden · noch nicht genug Runden für Intervalle.</p>`;
-  else {
-    html = `<p style="margin-top:0;"><b>${laufResultText(r.laps)}</b> <span style="color:var(--muted);">(≈ ${r.laps * LAUF_LAP_METERS_APPROX} m Kreuzlauf)</span></p>`;
-    for (let i = 1; i < ts.length; i++) html += `<div>Runde ${i} → ${i + 1}: ${formatTime(Math.round((ts[i] - ts[i - 1]) / 1000))}</div>`;
-  }
+  const sp = laufSplits(r);
+  let html = `<p style="margin-top:0;"><b>${laufResultText(r.laps)}</b> <span style="color:var(--muted);">(≈ ${r.laps * LAUF_LAP_METERS_APPROX} m Kreuzlauf)</span></p>`;
+  html += sp.laps.length ? splitsListHtml(sp) : `<p style="color:var(--muted);">Noch keine Runden erfasst.</p>`;
   const last = lastResultFor(r.sid ? r : r.name, "12-Minuten-Lauf");
   if (last) html += `<p style="color:var(--muted);">Letztes Mal (${formatDateDE(last.date)}): ${escapeHtml(last.detail)}</p>`;
   openDetailsModal(`Rundenzeiten – ${r.name}`, html, () => openConfirm(`"${r.name}" wirklich entfernen?`, () => removeRunner(id), null, "Entfernen"));
@@ -2470,6 +2524,12 @@ document.getElementById("lf_allPlusBtn").addEventListener("click", addLapAll);
 document.getElementById("lf_sortBtn").addEventListener("click", sortRunners);
 document.getElementById("lf_resetLapsBtn").addEventListener("click", () => openConfirm("Alle Rundenzahlen auf 0 zurücksetzen?", resetAllLaps, null, "Zurücksetzen"));
 document.getElementById("lf_exportBtn").addEventListener("click", exportLaufResults);
+document.getElementById("lf_clearAllBtn").addEventListener("click", () => {
+  if (runners.length === 0) { openConfirm("Es sind keine Läufer in der Liste.", null, null, "OK"); return; }
+  const unsaved = runners.some(r => r.laps > 0) && laufSig() !== laufSavedSig;
+  openConfirm(`Alle ${runners.length} Läufer entfernen und Timer auf 12:00 zurücksetzen?` +
+    (unsaved ? " Achtung: Die aktuellen Resultate sind noch nicht in den Leistungen gespeichert." : ""), clearLauf, null, "Alle entfernen");
+});
 document.getElementById("lf_startBtn").addEventListener("click", () => { if (laufTimerRunning) pauseLaufTimer(); else startLaufTimer(); });
 document.getElementById("lf_resetTimerBtn").addEventListener("click", () => openConfirm("Timer wirklich auf 12:00 zurücksetzen?", resetLaufTimer, null, "Zurücksetzen"));
 document.getElementById("lf_classesBtn").addEventListener("click", () => {
@@ -2479,7 +2539,7 @@ document.getElementById("lf_classesBtn").addEventListener("click", () => {
     students.forEach(st => {
       if (existing.has(st.id)) return;
       if (runners.length >= LAUF_MAX_RUNNERS) { skipped.push(st.name); return; }
-      runners.push({ id: uid(), sid: st.id, name: st.name, laps: 0, lapTimestamps: [], lastTapAt: null });
+      runners.push({ id: uid(), sid: st.id, name: st.name, laps: 0, lapTimestamps: [], lapElapsed: [], lastTapAt: null });
       existing.add(st.id);
     });
     renderLaufList(); laufSave();
@@ -2489,8 +2549,9 @@ document.getElementById("lf_classesBtn").addEventListener("click", () => {
 document.getElementById("lf_saveResultsBtn").addEventListener("click", () => {
   if (runners.length === 0) { openConfirm("Keine Läufer zum Sichern.", null, null, "OK"); return; }
   openConfirm("Aktuelle Resultate aller Läufer in die Leistungen übernehmen?", () => {
-    runners.forEach(r => pushHistory(r, "Lauf", "12-Minuten-Lauf", laufResultText(r.laps), `lauf:${todayISO()}`));
-    openConfirm("Resultate wurden in die Leistungen übernommen.", null, null, "OK");
+    runners.forEach(r => pushHistory(r, "Lauf", "12-Minuten-Lauf", laufResultText(r.laps), `lauf:${todayISO()}`, { splits: laufSplits(r) }));
+    laufSavedSig = laufSig(); laufSave();
+    openConfirm("Resultate inkl. Rundenzeiten wurden in die Leistungen übernommen.", null, null, "OK");
   }, null, "Sichern");
 });
 
@@ -2633,6 +2694,15 @@ function clearLanes() {
   }, null, "Entfernen");
 }
 document.getElementById("sw_clearLanesBtn").addEventListener("click", clearLanes);
+document.getElementById("sw_clearAllBtn").addEventListener("click", () => {
+  if (swimmers.length === 0) { openConfirm("Es sind keine Schwimmer erfasst.", null, null, "OK"); return; }
+  openConfirm(`Alle ${swimmers.length} Schwimmer entfernen (auch die ausserhalb der Bahnen) und die Uhr zurücksetzen?`, () => {
+    swimmers = [];
+    resetSchwimmRace();
+    if (schwimmMode === "staggered") { staggeredTimers.forEach((t, i) => { pauseStaggeredTimer(i); t.elapsed = 0; t.baseMs = 0; }); renderStaggeredTimers(); }
+    renderSwimAll(); schwimmSave();
+  }, null, "Alle entfernen");
+});
 function renderSchwimmTimer() {
   document.getElementById("sw_timerDisplay").textContent = formatTime(schwimmElapsed);
   const btn = document.getElementById("sw_startBtn");
@@ -2928,7 +2998,9 @@ document.getElementById("sw_saveResultsBtn").addEventListener("click", () => {
       const detail = s.finishTime !== null
         ? `${formatTime(s.finishTime)} · Note ${formatNote(roundToQuarter(computeSwimGrade(distanceMeters, s.finishTime)))} (${s.lengths} Längen)`
         : `${s.lengths}/${targetLengths} Längen (nicht beendet)`;
-      pushHistory(s, "Schwimm", `${distanceMeters}m Schwimmen`, detail, `swim:${distanceMeters}:${todayISO()}`);
+      const lt = s.lengthTimes || [];
+      const splits = { unit: "Länge", laps: lt.map((c, i) => ({ d: Math.round((c - (i ? lt[i - 1] : 0)) * 10) / 10, c })) };
+      pushHistory(s, "Schwimm", `${distanceMeters}m Schwimmen`, detail, `swim:${distanceMeters}:${todayISO()}`, { splits });
     });
     openConfirm("Resultate wurden in die Leistungen übernommen.", null, null, "OK");
   }, null, "Sichern");
@@ -4069,6 +4141,10 @@ document.getElementById("ms_startAllBtn").addEventListener("click", () => {
 document.getElementById("ms_stopAllBtn").addEventListener("click", () => {
   stopwatches.forEach(sw => { if (sw.running) { sw.accumulated += Date.now() - sw.startedAt; sw.running = false; } });
   renderMsList(); msSave();
+});
+document.getElementById("ms_clearAllBtn").addEventListener("click", () => {
+  if (stopwatches.length === 0) return;
+  openConfirm(`Alle ${stopwatches.length} Stoppuhren entfernen?`, () => { stopwatches = []; renderMsList(); msSave(); }, null, "Alle entfernen");
 });
 document.getElementById("ms_resetAllBtn").addEventListener("click", () => {
   if (stopwatches.length === 0) return;
