@@ -337,6 +337,23 @@
   .grade-summary { display: flex; gap: 20px; align-items: baseline; margin-bottom: 14px; background: var(--bg); border-radius: 10px; padding: 10px 14px; }
   .grade-summary .note { font-size: 1.8rem; font-weight: 800; color: var(--accent); }
   .grade-summary .pts { color: var(--muted); }
+  /* Kriterienraster-Bewertung: Kopf mit Schülername bleibt beim Scrollen sichtbar */
+  .grading-head { position: sticky; top: -20px; z-index: 2; background: var(--card); padding-top: 4px; margin-bottom: 14px; }
+  .grading-head .grade-summary { margin-bottom: 8px; align-items: center; }
+  .grading-head .grade-summary .pts { flex: 1; }
+  .grading-head .grade-summary .note { flex: 1; text-align: right; }
+  .grading-student { flex: 2; text-align: center; font-size: 1.35rem; font-weight: 800; line-height: 1.2; min-width: 0; overflow-wrap: anywhere; }
+  .grading-student small { display: block; font-size: 0.8rem; font-weight: 600; color: var(--muted); }
+  .grading-nav { display: flex; gap: 8px; align-items: center; }
+  .grading-nav .btn { flex: 1; }
+  .grading-nav .grading-attempts { display: flex; gap: 6px; flex: 1.4; }
+  .grading-nav .grading-attempts .btn { padding-left: 6px; padding-right: 6px; }
+  .grading-nav .btn.active-attempt { background: var(--accent-bg); color: white; border-color: var(--accent-bg); }
+  .grading-nav .btn { min-width: 0; }
+  @media (max-width: 560px) {
+    .grading-nav { flex-wrap: wrap; }
+    .grading-nav .grading-attempts { order: 3; flex-basis: 100%; }
+  }
 
   /* ===================== SEILSPRINGEN ===================== */
   .sl-duration-row { display: flex; gap: 8px; margin-bottom: 16px; }
@@ -559,7 +576,7 @@
     </div>
     <div class="tool-grid" id="homeToolGrid"></div>
     <p class="hint">Reihenfolge ändern: Box lange drücken und ziehen – oder unter ⚙️ Einstellungen.</p>
-    <div id="appVersionLabel" class="version-label">v2026-11-22.1</div>
+    <div id="appVersionLabel" class="version-label">v2026-12-01.1</div>
     <nav class="bottom-nav" aria-label="Hauptnavigation">
       <button id="homeClassesBtn"><span class="ic">👥</span><span>Klassen</span></button>
       <button id="homeVerlaufBtn"><span class="ic">📊</span><span>Leistungen</span></button>
@@ -1159,9 +1176,20 @@
 <div class="modal-overlay hidden" id="gradingOverlay">
   <div class="modal-box wide">
     <h2 id="gradingTitle">Bewertung</h2>
-    <div class="grade-summary">
-      <div><span class="pts" id="gradingPointsLabel">0 Punkte</span></div>
-      <div class="note" id="gradingNoteLabel">–</div>
+    <div class="grading-head">
+      <div class="grade-summary">
+        <span class="pts" id="gradingPointsLabel">0 Punkte</span>
+        <div class="grading-student" id="gradingStudentLabel"></div>
+        <div class="note" id="gradingNoteLabel">–</div>
+      </div>
+      <div class="grading-nav">
+        <button class="btn btn-outline" id="gradingPrevStudent">‹ Vorherige/r</button>
+        <div class="grading-attempts hidden" id="gradingAttemptSwitch">
+          <button class="btn btn-outline" data-goto-attempt="1">1. Versuch</button>
+          <button class="btn btn-outline" data-goto-attempt="2">2. Versuch</button>
+        </div>
+        <button class="btn btn-outline" id="gradingNextStudent">Nächste/r ›</button>
+      </div>
     </div>
     <div style="overflow-x:auto;"><table class="grading-table" id="gradingTable"></table></div>
     <div class="modal-actions">
@@ -3806,6 +3834,7 @@ document.getElementById("examPdfBtn").addEventListener("click", () => {
   setTimeout(() => w.print(), 300);
 });
 
+let gradingSnapshot = null;
 let gradingName = null, gradingAttempt = 1, gradingSelections = [], gradingChecked = [], gradingHalf = [], gradingComments = [];
 function openGrading(name, attemptNum) {
   gradingName = name; gradingAttempt = attemptNum || 1;
@@ -3819,11 +3848,51 @@ function openGrading(name, attemptNum) {
     gradingHalf = rubric.criteria.map((c, i) => new Set(existing && existing.half ? existing.half[i] : []));
   }
   else gradingSelections = rubric.criteria.map((c, i) => (existing && existing.selections) ? existing.selections[i] : null);
-  const attemptSuffix = (rubric.attempts || 1) === 2 ? ` – ${gradingAttempt}. Versuch` : "";
-  document.getElementById("gradingTitle").textContent = `${rubric.name} – ${name}${attemptSuffix}`;
+  const twoAttempts = (rubric.attempts || 1) === 2;
+  document.getElementById("gradingTitle").textContent = rubric.name;
+  const idx = ex.students.indexOf(name);
+  document.getElementById("gradingStudentLabel").innerHTML = `${escapeHtml(name)}<small>${twoAttempts ? `${gradingAttempt}. Versuch · ` : ""}${idx + 1} von ${ex.students.length}</small>`;
+  document.getElementById("gradingPrevStudent").disabled = idx <= 0;
+  document.getElementById("gradingNextStudent").disabled = idx < 0 || idx >= ex.students.length - 1;
+  const sw = document.getElementById("gradingAttemptSwitch");
+  sw.classList.toggle("hidden", !twoAttempts);
+  sw.querySelectorAll("[data-goto-attempt]").forEach(b => b.classList.toggle("active-attempt", Number(b.dataset.gotoAttempt) === gradingAttempt));
   renderGradingTable(rubric); updateGradingSummary(rubric);
-  document.getElementById("gradingOverlay").classList.remove("hidden");
+  gradingSnapshot = gradingStateKey(rubric);
+  const overlay = document.getElementById("gradingOverlay");
+  overlay.classList.remove("hidden");
+  const box = overlay.querySelector(".modal-box"); if (box) box.scrollTop = 0;
 }
+// Fingerabdruck des aktuellen Bewertungsstands – damit beim Weiterblättern nur gespeichert wird, wenn sich etwas geändert hat
+function gradingStateKey(rubric) {
+  const sel = rubric.type === "checkboxes"
+    ? [gradingChecked.map(s => Array.from(s).sort()), gradingHalf.map(s => Array.from(s).sort())]
+    : gradingSelections;
+  return JSON.stringify([sel, gradingComments]);
+}
+// Wechsel zu anderem Schüler/Versuch: Änderungen zuerst speichern (mit derselben Rückfrage wie "Speichern")
+function gradingGoTo(name, attemptNum) {
+  const ex = exams.find(x => x.id === currentExamId);
+  const rubric = rubrics.find(r => r.id === ex.rubricId);
+  if (!rubric || !name) return;
+  if (gradingStateKey(rubric) === gradingSnapshot) { openGrading(name, attemptNum); return; }
+  saveGrading(() => openGrading(name, attemptNum));
+}
+document.getElementById("gradingPrevStudent").addEventListener("click", () => {
+  const ex = exams.find(x => x.id === currentExamId);
+  const idx = ex.students.indexOf(gradingName);
+  if (idx > 0) gradingGoTo(ex.students[idx - 1], gradingAttempt);
+});
+document.getElementById("gradingNextStudent").addEventListener("click", () => {
+  const ex = exams.find(x => x.id === currentExamId);
+  const idx = ex.students.indexOf(gradingName);
+  if (idx >= 0 && idx < ex.students.length - 1) gradingGoTo(ex.students[idx + 1], gradingAttempt);
+});
+document.getElementById("gradingAttemptSwitch").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-goto-attempt]"); if (!b) return;
+  const num = Number(b.dataset.gotoAttempt);
+  if (num !== gradingAttempt) gradingGoTo(gradingName, num);
+});
 function levelColor(index, total) {
   if (total <= 1) return "hsl(140,55%,80%)";
   const hue = 140 - (140 / (total - 1)) * index;
@@ -3902,7 +3971,9 @@ function updateGradingSummary(rubric) {
   document.getElementById("gradingNoteLabel").textContent = note != null ? formatNote(note) : "–";
 }
 document.getElementById("gradingCancel").addEventListener("click", () => document.getElementById("gradingOverlay").classList.add("hidden"));
-document.getElementById("gradingSave").addEventListener("click", () => {
+document.getElementById("gradingSave").addEventListener("click", () => saveGrading(() => document.getElementById("gradingOverlay").classList.add("hidden")));
+// afterSave: was nach dem Speichern passiert (Fenster schliessen oder zum nächsten Schüler/Versuch)
+function saveGrading(afterSave) {
   const ex = exams.find(x => x.id === currentExamId);
   const rubric = rubrics.find(r => r.id === ex.rubricId);
   const open = rubric.type === "checkboxes"
@@ -3917,10 +3988,10 @@ document.getElementById("gradingSave").addEventListener("click", () => {
     else attemptResult.selections = gradingSelections.slice();
     ex.results[gradingName]["attempt" + gradingAttempt] = attemptResult;
     saveExams();
-    document.getElementById("gradingOverlay").classList.add("hidden");
     renderExamStudentList();
     pushHistory({ sid: (ex.sids || {})[gradingName], name: gradingName }, "Kriterienraster", `${rubric.name}${(rubric.attempts || 1) === 2 ? ` – ${gradingAttempt}. Versuch` : ""}`,
       attemptResult.note != null ? `Note ${formatNote(attemptResult.note)} (${points}/${rubric.maxSix} Pt.)` : "nicht bewertet", `exam:${ex.id}:${gradingAttempt}`);
+    if (afterSave) afterSave();
   };
   // Ein versehentliches "Speichern" ohne Auswahl ergäbe Note 1 → nachfragen
   if (open > 0) {
@@ -3929,7 +4000,7 @@ document.getElementById("gradingSave").addEventListener("click", () => {
       : `${open} von ${rubric.criteria.length} Kriterien sind noch nicht bewertet und zählen 0 Punkte. Trotzdem speichern?`;
     openConfirm(msg, doSave, null, "Trotzdem speichern");
   } else doSave();
-});
+}
 
 /* =========================================================================
    SEILSPRINGEN
