@@ -79,6 +79,7 @@
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   .hidden { display: none !important; }
+  .update-banner { display: block; width: 100%; margin: 0 0 12px; padding: 10px 14px; border: none; border-radius: 12px; background: #2563eb; color: #fff; font: inherit; font-weight: 700; font-size: 0.95rem; cursor: pointer; box-shadow: 0 4px 12px rgba(15,23,42,0.18); }
   html, body {
     margin: 0; padding: 0;
     background: var(--bg);
@@ -574,6 +575,7 @@
   <!-- ============ HOME ============ -->
   <div id="homeView" class="view">
     <h1>🏅 Sportlehrer-Toolbox</h1>
+    <button id="updateBanner" class="update-banner hidden" type="button">🔄 Neue Version verfügbar (<span class="update-banner-version"></span>) – tippen zum Aktualisieren</button>
     <button class="injurio-btn" id="injurioBtn" aria-label="Injurio – QR-Code für verletzte Schülerinnen und Schüler" title="Injurio (Training trotz Verletzung)">🩹</button>
     <div class="active-class-bar" id="activeClassBar">
       <label for="activeClassSelect">👥 Aktive Klasse</label>
@@ -585,7 +587,7 @@
     </div>
     <div class="tool-grid" id="homeToolGrid"></div>
     <p class="hint">Reihenfolge ändern: Box lange drücken und ziehen – oder unter ⚙️ Einstellungen.</p>
-    <div id="appVersionLabel" class="version-label">v2026-12-08.1</div>
+    <div id="appVersionLabel" class="version-label">v2026-12-08.2</div>
     <nav class="bottom-nav" aria-label="Hauptnavigation">
       <button id="homeClassesBtn"><span class="ic">👥</span><span>Klassen</span></button>
       <button id="homeVerlaufBtn"><span class="ic">📊</span><span>Leistungen</span></button>
@@ -5353,6 +5355,44 @@ try { if (navigator.storage && navigator.storage.persist) navigator.storage.pers
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => { navigator.serviceWorker.register("sw.js").catch(() => {}); });
 }
+
+// Update-Hinweis: prüft beim Start und beim Zurückkehren in die App, ob online eine neuere Version liegt.
+// Das Banner steht in #homeView, ist also nur auf der Startseite sichtbar. Neu geladen wird nur auf Tippen,
+// damit nie mitten in einer Eingabe oder einem Spiel etwas verloren geht. Daten (localStorage) bleiben unberührt.
+(function () {
+  const banner = document.getElementById("updateBanner");
+  const label = document.getElementById("appVersionLabel");
+  if (!banner || !label) return;
+  // ?fresh=… aus der Adresszeile entfernen (stammt vom Tippen aufs Banner)
+  try {
+    const u = new URL(location.href);
+    if (u.searchParams.has("fresh")) { u.searchParams.delete("fresh"); history.replaceState(history.state, "", u.pathname + u.search + u.hash); }
+  } catch (e) {}
+  const parse = (v) => { const m = /v?(\d{4}-\d{2}-\d{2})\.(\d+)/.exec(v || ""); return m ? [m[1], +m[2]] : null; };
+  const isNewer = (a, b) => (a[0] !== b[0] ? a[0] > b[0] : a[1] > b[1]);
+  let lastCheck = 0;
+  async function checkForUpdate() {
+    if (!navigator.onLine || Date.now() - lastCheck < 60000) return;
+    lastCheck = Date.now();
+    try {
+      const res = await fetch("index.html?updcheck=" + Date.now(), { cache: "no-store" });
+      if (!res.ok) return;
+      const m = /id="appVersionLabel"[^>]*>([^<]+)</.exec(await res.text());
+      const online = parse(m && m[1]), current = parse(label.textContent);
+      if (online && current && isNewer(online, current)) {
+        banner.querySelector(".update-banner-version").textContent = "v" + online[0] + "." + online[1];
+        banner.classList.remove("hidden");
+      }
+    } catch (e) {}
+  }
+  banner.addEventListener("click", () => {
+    const u = new URL(location.href);
+    u.searchParams.set("fresh", Date.now());
+    location.replace(u.href);
+  });
+  window.addEventListener("load", () => setTimeout(checkForUpdate, 3000));
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkForUpdate(); });
+})();
 </script>
 </body>
 </html>
