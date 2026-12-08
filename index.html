@@ -430,9 +430,19 @@
 
 
   /* ===================== VERLAUF ===================== */
-  .vl-student-row { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 6px; cursor: pointer; font-weight: 600; }
-  .vl-student-row.active { border-color: var(--accent); background: var(--accent-soft); border-radius: 8px 8px 0 0; margin-bottom: 0; }
-  .vl-inline-history:not(:empty) { border: 1px solid var(--accent); border-top: none; border-radius: 0 0 8px 8px; padding: 10px 10px 4px; margin-bottom: 6px; background: var(--surface-2); }
+  .vl-ov-wrap { overflow: auto; max-height: calc(100vh - 230px); border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; }
+  .vl-overview th.vl-ov-name { cursor: pointer; }
+  .vl-overview tbody th.vl-ov-name { color: var(--accent); }
+  .vl-overview thead tr:nth-child(2) th { top: 37px; }
+  .vl-overview thead th.vl-ov-sub { background: #1e40af; font-size: 0.78rem; font-weight: 600; }
+  .vl-overview thead th.vl-ov-group { text-align: center; }
+  .vl-ov-toggle { background: rgba(255,255,255,0.18); color: white; border: 1px solid rgba(255,255,255,0.5); border-radius: 6px; padding: 4px 8px; font: inherit; font-weight: 700; cursor: pointer; min-height: 32px; }
+  .vl-ov-count { font-weight: 400; opacity: 0.75; font-size: 0.8em; }
+  .vl-overview td .vl-cell-note { display: block; font-size: 1.05rem; }
+  .vl-ov-val { display: block; color: var(--text); }
+  .vl-ov-date { display: block; color: var(--muted); font-size: 0.75rem; }
+  .vl-overview td.vl-ov-best { background: var(--accent-soft) !important; }
+  .vl-overview td.vl-ov-is-best { box-shadow: inset 0 0 0 2px var(--accent); }
   .vl-progress-table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
   .vl-progress-table th, .vl-progress-table td { border: 1px solid var(--border); padding: 8px 10px; text-align: left; vertical-align: top; white-space: nowrap; }
   .vl-progress-table thead th { background: #2563eb; color: white; position: sticky; top: 0; z-index: 2; }
@@ -538,7 +548,6 @@
   .attempt-btn { font-size: 0.875rem; }
   .card-actions .btn { padding: 10px 14px; font-size: 0.9rem; }
   .card-actions .btn-danger-outline { margin-left: auto; }
-  .vl-student-row { min-height: 48px; display: flex; align-items: center; }
   .sw-empty-hint { font-size: 0.8125rem; }
   .sw-distance-btn.active .l { color: var(--text); }
   .sb-hint { color: #94a3b8; }
@@ -576,7 +585,7 @@
     </div>
     <div class="tool-grid" id="homeToolGrid"></div>
     <p class="hint">Reihenfolge ändern: Box lange drücken und ziehen – oder unter ⚙️ Einstellungen.</p>
-    <div id="appVersionLabel" class="version-label">v2026-12-01.1</div>
+    <div id="appVersionLabel" class="version-label">v2026-12-08.1</div>
     <nav class="bottom-nav" aria-label="Hauptnavigation">
       <button id="homeClassesBtn"><span class="ic">👥</span><span>Klassen</span></button>
       <button id="homeVerlaufBtn"><span class="ic">📊</span><span>Leistungen</span></button>
@@ -991,6 +1000,14 @@
       <table class="vl-progress-table" id="vlProgressTable"></table>
     </div>
     <div class="modal-actions"><button class="btn btn-secondary" id="vlTableCloseBtn">Schliessen</button></div>
+  </div>
+</div>
+
+<div class="modal-overlay hidden" id="vlStudentOverlay">
+  <div class="modal-box">
+    <div class="modal-header"><p id="vlStudentTitle">Leistungen</p></div>
+    <div class="scroll-list" id="vlStudentHistory"></div>
+    <div class="modal-actions"><button class="btn btn-secondary" id="vlStudentCloseBtn">Schliessen</button></div>
   </div>
 </div>
 
@@ -2091,39 +2108,139 @@ function renderVerlaufClassSelect() {
   sel.value = activeClass || "";
   renderVerlaufStudents();
 }
+/* ---- Übersicht: Schülertabelle, eine Spalte pro Disziplin (beste Leistung), aufklappbar zu allen Versuchen ---- */
+// Bei Zeiten ist weniger besser, bei Runden, Sprüngen, Punkten mehr
+const VL_LOWER_IS_BETTER = new Set(["Sprint", "Schwimm", "Parkour"]);
+const vlExpanded = new Set(); // aufgeklappte Disziplinen (bleiben beim Klassenwechsel offen)
+// Prüfungen mit zwei Versuchen speichern "Name – 2. Versuch" → beide Versuche gehören in dieselbe Spalte
+function vlDisciplineOf(label) { return String(label || "").replace(/\s+–\s+\d+\.\s*Versuch$/, ""); }
+function vlAttemptNo(label) { const m = String(label || "").match(/–\s+(\d+)\.\s*Versuch$/); return m ? Number(m[1]) : 0; }
+function vlParseEntry(en) {
+  const d = String(en.detail || "");
+  const nm = d.match(/Note\s+(\d+(?:[.,]\d+)?)/);
+  const note = nm ? Number(nm[1].replace(",", ".")) : null;
+  let value = null;
+  const tm = d.match(/(\d+):(\d{2}(?:[.,]\d+)?)/);
+  const sm = d.match(/(\d+(?:[.,]\d+)?)\s*s\b/);
+  if (tm) value = Number(tm[1]) * 60 + Number(tm[2].replace(",", "."));
+  else if (sm) value = Number(sm[1].replace(",", "."));
+  else value = firstNumber(d);
+  let text = d.replace(/\s*·?\s*Note\s+\d+(?:[.,]\d+)?\s*·?\s*/, " ").trim();
+  if (/^\(.*\)$/.test(text)) text = text.slice(1, -1);
+  const invalid = /nicht beendet|nicht bewertet/.test(d);
+  return { note, value, text, invalid };
+}
+// > 0: a ist besser als b
+function vlCompare(a, b) {
+  const pa = vlParseEntry(a.en), pb = vlParseEntry(b.en);
+  if (pa.invalid !== pb.invalid) return pa.invalid ? -1 : 1;
+  if (pa.note != null && pb.note != null && pa.note !== pb.note) return pa.note - pb.note;
+  if (pa.note != null && pb.note == null) return 1;
+  if (pa.note == null && pb.note != null) return -1;
+  if (pa.value != null && pb.value != null && pa.value !== pb.value)
+    return VL_LOWER_IS_BETTER.has(a.en.tool) ? pb.value - pa.value : pa.value - pb.value;
+  return 0;
+}
+function vlChrono(a, b) {
+  if (a.en.date !== b.en.date) return a.en.date < b.en.date ? -1 : 1;
+  const na = vlAttemptNo(a.en.label), nb = vlAttemptNo(b.en.label);
+  return na !== nb ? na - nb : a.idx - b.idx;
+}
+function vlBuildOverview(cls) {
+  const students = vlStudentsFor(cls);
+  const maxAttempts = new Map();
+  const rows = students.map(st => {
+    const byDisc = {};
+    (history[st.id] || []).forEach((en, idx) => { const k = vlDisciplineOf(en.label); (byDisc[k] = byDisc[k] || []).push({ en, idx }); });
+    Object.keys(byDisc).forEach(k => {
+      const list = byDisc[k].sort(vlChrono);
+      let best = list[0];
+      list.forEach(it => { if (vlCompare(it, best) >= 0) best = it; }); // bei Gleichstand gilt der neuere Versuch
+      byDisc[k] = { list, best };
+      maxAttempts.set(k, Math.max(maxAttempts.get(k) || 0, list.length));
+    });
+    return { st, byDisc };
+  });
+  const discs = [...maxAttempts.keys()].sort((a, b) => a.localeCompare(b, "de"));
+  return { rows, discs, maxAttempts };
+}
+function vlResultHtml(en, withDate) {
+  const p = vlParseEntry(en);
+  return (withDate ? `<span class="vl-ov-date">${formatDateDE(en.date)}</span>` : "")
+    + (p.note != null ? `<span class="vl-cell-note">${formatNote(p.note)}</span>` : "")
+    + (p.text ? `<span class="vl-ov-val">${escapeHtml(p.text)}</span>` : "");
+}
 function renderVerlaufStudents() {
   const cls = document.getElementById("vl_classSelect").value;
   const listEl = document.getElementById("vl_studentList");
   const discBtn = document.getElementById("vl_disciplineBtn");
   if (!cls) { listEl.innerHTML = ""; discBtn.style.display = "none"; return; }
-  const students = vlStudentsFor(cls);
-  listEl.innerHTML = students.map(st => `
-    <div class="vl-student-row" data-sid="${escapeHtml(st.id)}">${escapeHtml(st.name)}${history[st.id] ? ` <span style="color:var(--muted); font-weight:400;">(${history[st.id].length})</span>` : ""}</div>
-    <div class="vl-inline-history" data-history-for="${escapeHtml(st.id)}"></div>
-  `).join("");
-  discBtn.style.display = getVlDisciplinesForClass(cls).length ? "" : "none";
+  const { rows, discs, maxAttempts } = vlBuildOverview(cls);
+  discBtn.style.display = discs.length ? "" : "none";
+  if (rows.length === 0) { listEl.innerHTML = '<div class="empty-hint">Keine Schüler:innen in dieser Klasse.</div>'; return; }
+  const isOpen = d => vlExpanded.has(d) && maxAttempts.get(d) > 1;
+  let head1 = '<th rowspan="2" class="vl-ov-name">Name</th>', head2 = "";
+  discs.forEach(d => {
+    const n = maxAttempts.get(d);
+    const toggle = n > 1 ? `<button class="vl-ov-toggle" data-toggle-disc="${escapeHtml(d)}" title="${isOpen(d) ? "Versuche zuklappen" : "Alle Versuche zeigen"}">${isOpen(d) ? "▾" : "▸"} ${escapeHtml(d)} <span class="vl-ov-count">${n}×</span></button>` : escapeHtml(d);
+    if (isOpen(d)) {
+      head1 += `<th colspan="${n + 1}" class="vl-ov-group">${toggle}</th>`;
+      head2 += '<th class="vl-ov-sub">Beste</th>' + Array.from({ length: n }, (_, i) => `<th class="vl-ov-sub">${i + 1}. Versuch</th>`).join("");
+    } else head1 += `<th rowspan="2">${toggle}</th>`;
+  });
+  let body = "";
+  rows.forEach(({ st, byDisc }) => {
+    const count = (history[st.id] || []).length;
+    body += `<tr><th class="vl-ov-name" data-sid="${escapeHtml(st.id)}" title="Alle Einträge anzeigen / löschen">${escapeHtml(st.name)}${count ? ` <span class="vl-ov-count">(${count})</span>` : ""}</th>`;
+    discs.forEach(d => {
+      const g = byDisc[d];
+      const n = maxAttempts.get(d);
+      if (!g) { body += '<td><span class="vl-cell-empty">–</span></td>'; if (isOpen(d)) body += '<td><span class="vl-cell-empty">–</span></td>'.repeat(n); return; }
+      const more = g.list.length > 1 && !isOpen(d) ? ` <span class="vl-ov-count">${g.list.length}×</span>` : "";
+      body += `<td class="vl-ov-best">${vlResultHtml(g.best.en, false)}${more}</td>`;
+      if (isOpen(d)) {
+        for (let i = 0; i < n; i++) {
+          const it = g.list[i];
+          body += it ? `<td class="${it === g.best ? "vl-ov-is-best" : ""}">${vlResultHtml(it.en, true)}</td>` : '<td><span class="vl-cell-empty">–</span></td>';
+        }
+      }
+    });
+    body += "</tr>";
+  });
+  listEl.innerHTML = (discs.length ? "" : '<div class="empty-hint" style="margin-bottom:10px;">Noch keine Leistungen gespeichert.</div>')
+    + `<div class="vl-ov-wrap"><table class="vl-progress-table vl-overview"><thead><tr>${head1}</tr>${head2 ? `<tr>${head2}</tr>` : ""}</thead><tbody>${body}</tbody></table></div>`
+    + (discs.some(d => maxAttempts.get(d) > 1) ? '<p class="hint">Gezeigt wird die beste Leistung. ▸ beim Disziplinnamen zeigt alle Versuche in zeitlicher Reihenfolge. Namen antippen für alle Einträge (auch zum Löschen).</p>' : '<p class="hint">Namen antippen für alle Einträge (auch zum Löschen).</p>');
 }
 document.getElementById("vl_classSelect").addEventListener("change", renderVerlaufStudents);
 document.getElementById("vl_studentList").addEventListener("click", (e) => {
-  const delBtn = e.target.closest("button[data-action='delete-history']");
-  if (delBtn) {
-    const container = e.target.closest(".vl-inline-history");
-    const sid = container.dataset.historyFor;
-    openConfirm("Diesen Leistungseintrag löschen?", () => { deleteHistoryEntry(sid, delBtn.dataset.id); renderVlHistoryFor(sid); }, null, "Löschen");
+  const tog = e.target.closest("[data-toggle-disc]");
+  if (tog) {
+    const d = tog.dataset.toggleDisc;
+    if (vlExpanded.has(d)) vlExpanded.delete(d); else vlExpanded.add(d);
+    renderVerlaufStudents();
     return;
   }
-  const row = e.target.closest(".vl-student-row");
-  if (!row) return;
-  const sid = row.dataset.sid;
-  const wasActive = row.classList.contains("active");
-  document.querySelectorAll(".vl-student-row").forEach(r => r.classList.remove("active"));
-  document.querySelectorAll(".vl-inline-history").forEach(c => c.innerHTML = "");
-  if (!wasActive) { row.classList.add("active"); renderVlHistoryFor(sid); }
+  const nameCell = e.target.closest("[data-sid]");
+  if (!nameCell) return;
+  vlStudentSid = nameCell.dataset.sid;
+  document.getElementById("vlStudentTitle").textContent = displayNameFor(vlStudentSid);
+  renderVlHistoryFor(vlStudentSid);
+  document.getElementById("vlStudentOverlay").classList.remove("hidden");
+});
+let vlStudentSid = null;
+document.getElementById("vlStudentHistory").addEventListener("click", (e) => {
+  const delBtn = e.target.closest("button[data-action='delete-history']");
+  if (!delBtn || !vlStudentSid) return;
+  const sid = vlStudentSid;
+  openConfirm("Diesen Leistungseintrag löschen?", () => { deleteHistoryEntry(sid, delBtn.dataset.id); renderVlHistoryFor(sid); renderVerlaufStudents(); }, null, "Löschen");
+});
+document.getElementById("vlStudentCloseBtn").addEventListener("click", () => {
+  document.getElementById("vlStudentOverlay").classList.add("hidden");
 });
 function renderVlHistoryFor(sid) {
   const entries = history[sid] || [];
   const sorted = entries.slice().sort((a, b) => (a.date < b.date ? 1 : -1));
-  const el = document.querySelector(`.vl-inline-history[data-history-for="${CSS.escape(sid)}"]`);
+  const el = document.getElementById("vlStudentHistory");
   if (!el) return;
   if (sorted.length === 0) {
     el.innerHTML = '<div class="empty-hint">Noch keine Resultate für diese Person.</div>';

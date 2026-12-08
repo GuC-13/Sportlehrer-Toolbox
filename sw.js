@@ -1,4 +1,4 @@
-const CACHE_NAME = "sportlehrer-cache-v10";
+const CACHE_NAME = "sportlehrer-cache-v11";
 const FILES_TO_CACHE = ["./", "./index.html"];
 
 self.addEventListener("install", (event) => {
