@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#78350f">
+<title>Seilspringen · Kamera-Zähler</title>
+<style>
+  :root {
+    --bg: #f1f5f9; --card: #ffffff; --surface-2: #f8fafc; --border: #e2e8f0; --text: #0f172a; --muted: #5b6b80;
+    --control-border: #7d8ba1; --accent-bg: #2563eb; --danger-bg: #dc2626; --success-bg: #15803d;
+    --warn-text: #b45309; --seil-bg: #b45309; --ok: #15803d; --bad: #dc2626;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f172a; --card: #1e293b; --surface-2: #273449; --border: #334155; --text: #f1f5f9; --muted: #a3b1c6;
+      --control-border: #7d8ba1; --warn-text: #fbbf24; --ok: #4ade80; --bad: #f87171; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text);
+    padding: max(12px, env(safe-area-inset-top)) 14px 40px; -webkit-tap-highlight-color: transparent; }
+  .wrap { max-width: 900px; margin: 0 auto; }
+  header { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  header h1 { font-size: 1.3rem; margin: 0; flex: 1; }
+  .badge { background: var(--seil-bg); color: #fff; font-size: .75rem; font-weight: 700; border-radius: 6px; padding: 3px 7px; }
+  .version { color: var(--muted); font-size: .75rem; }
+  button { font: inherit; cursor: pointer; }
+  .btn { border: none; border-radius: 10px; padding: 12px 18px; font-weight: 700; color: #fff; background: var(--accent-bg); }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .btn-secondary { background: var(--card); color: var(--text); border: 2px solid var(--control-border); }
+  .btn-start { background: var(--success-bg); }
+  .btn-stop { background: var(--danger-bg); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+  .dur-btn { flex: 1; min-width: 70px; background: var(--card); color: var(--text); border: 2px solid var(--border); border-radius: 10px; padding: 10px; font-weight: 700; }
+  .dur-btn.active { border-color: var(--seil-bg); background: color-mix(in srgb, var(--seil-bg) 15%, var(--card)); }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
+  .hint { color: var(--muted); font-size: .88rem; line-height: 1.45; margin: 0; }
+  .stage { position: relative; background: #000; border-radius: 14px; overflow: hidden; aspect-ratio: 4 / 3; margin-bottom: 12px; }
+  .stage video, .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .stage.mirror video, .stage.mirror canvas.ov { transform: scaleX(-1); }
+  .stage .placeholder { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #cbd5e1; text-align: center; padding: 20px; }
+  .status { position: absolute; left: 10px; top: 10px; background: rgba(0,0,0,.65); color: #fff; border-radius: 8px; padding: 6px 10px; font-weight: 700; font-size: .9rem; }
+  .status.ok { background: rgba(21,128,61,.85); }
+  .status.bad { background: rgba(220,38,38,.85); }
+  .countdown { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 9rem; font-weight: 900; color: #fff; text-shadow: 0 4px 20px rgba(0,0,0,.8); pointer-events: none; }
+  .big { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+  .big .card { text-align: center; margin: 0; }
+  .big .lbl { color: var(--muted); font-size: .85rem; font-weight: 700; }
+  .big .num { font-size: 4rem; font-weight: 900; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .tapbtn { width: 100%; min-height: 110px; border: none; border-radius: 14px; background: var(--seil-bg); color: #fff; font-size: 1.1rem; font-weight: 800; margin-bottom: 12px; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+  .tapbtn:disabled { background: var(--border); color: var(--muted); }
+  .tapbtn .n { display: block; font-size: 2.6rem; font-variant-numeric: tabular-nums; }
+  .result { font-size: 1.1rem; font-weight: 700; text-align: center; }
+  .result .diff-ok { color: var(--ok); } .result .diff-bad { color: var(--bad); }
+  details summary { cursor: pointer; font-weight: 700; }
+  canvas.graph { width: 100%; height: 130px; display: block; background: var(--surface-2); border-radius: 8px; margin-top: 8px; }
+  label.slider { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: .9rem; }
+  label.slider input { flex: 1; }
+  table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+  th, td { padding: 6px 4px; border-bottom: 1px solid var(--border); text-align: center; }
+  th { color: var(--muted); font-weight: 700; }
+  .lanes { display: grid; gap: 10px; margin-bottom: 12px; }
+  .lane { background: var(--card); border: 1px solid var(--border); border-top: 6px solid var(--lc); border-radius: 14px; padding: 10px; text-align: center; }
+  .lane .lbl { font-weight: 800; display: flex; justify-content: center; gap: 6px; align-items: center; }
+  .lane .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--border); display: inline-block; }
+  .lane .dot.ok { background: var(--ok); } .lane .dot.bad { background: var(--bad); }
+  .lane .num { font-size: 4rem; font-weight: 900; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .lane .tapbtn { min-height: 90px; margin: 8px 0 0; background: var(--lc); }
+  .lane .res { font-size: .95rem; font-weight: 700; margin-top: 6px; min-height: 1.2em; }
+  .lane .res .diff-ok { color: var(--ok); } .lane .res .diff-bad { color: var(--bad); }
+  .lanes.n3 .num { font-size: 3rem; }
+  .hidden { display: none !important; }
+  a { color: inherit; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <a href="../" class="btn btn-secondary" style="text-decoration:none;padding:8px 12px" id="backLink">←</a>
+    <h1>➰ Seilspringen · Kamera-Zähler</h1>
+    <span class="badge">Prototyp</span>
+  </header>
+
+  <div class="card">
+    <p class="hint">📷 Das Kamerabild wird <b>nur auf diesem Gerät</b> ausgewertet – nichts wird aufgenommen, gespeichert oder hochgeladen.
+      <b>So klappt es am besten:</b> Gerät fest hinstellen (Bank, Stativ), seitlich oder frontal 3–5 m Abstand, ganze Person von Kopf bis Fuss im Bild, nur eine Person im Bild, kein Gegenlicht.</p>
+  </div>
+
+  <div class="row" id="durRow">
+    <button class="dur-btn" data-sec="30">30 Sek.</button>
+    <button class="dur-btn active" data-sec="60">60 Sek.</button>
+    <button class="dur-btn" data-sec="90">90 Sek.</button>
+    <button class="dur-btn" data-sec="120">120 Sek.</button>
+  </div>
+
+  <div class="row" id="personRow">
+    <b style="margin-right:4px">Gleichzeitig:</b>
+    <button class="dur-btn person-btn active" data-n="1">1 Person</button>
+    <button class="dur-btn person-btn" data-n="2">2 Personen</button>
+    <button class="dur-btn person-btn" data-n="3">3 Personen</button>
+  </div>
+  <p class="hint hidden" id="multiHint" style="margin:-4px 0 12px">Bei mehreren Personen: nebeneinander mit gut 1 m Abstand, jede bleibt in «ihrem» Streifen (links / Mitte / rechts) und darf sich nicht mit den anderen überdecken. Kamera eher frontal und etwas weiter weg.</p>
+
+  <div class="row">
+    <button class="btn" id="camBtn">📷 Kamera starten</button>
+    <button class="btn btn-secondary" id="flipBtn" disabled>🔄 Kamera wechseln</button>
+    <button class="btn btn-secondary" id="fileBtn">🎞️ Video-Datei testen</button>
+    <input type="file" id="fileInput" accept="video/*" class="hidden">
+  </div>
+
+  <div class="stage" id="stage">
+    <video id="video" playsinline muted></video>
+    <canvas class="ov" id="overlay"></canvas>
+    <div class="placeholder" id="placeholder">Kamera starten oder ein Video wählen</div>
+    <div class="status hidden" id="status"></div>
+    <div class="countdown hidden" id="countdown"></div>
+  </div>
+
+  <div class="sl-timer" style="text-align:center;font-size:2.4rem;font-weight:800;font-variant-numeric:tabular-nums;margin-bottom:10px" id="timer">01:00</div>
+
+  <div class="row" style="justify-content:center">
+    <button class="btn btn-start" id="startBtn" disabled>▶ Start (3-2-1)</button>
+    <button class="btn btn-stop hidden" id="stopBtn">■ Stopp</button>
+    <button class="btn btn-secondary" id="resetBtn">↺ Zurücksetzen</button>
+  </div>
+
+  <div class="lanes" id="lanes"></div>
+
+  <div class="card">
+    <details id="detailsBox">
+      <summary>📈 Was die Kamera sieht (Signal &amp; Empfindlichkeit)</summary>
+      <canvas class="graph" id="graph" width="900" height="130"></canvas>
+      <p class="hint" style="margin-top:6px">Linien (Farbe = Bahn): Höhe des Körpers über dem Boden (relativ zur Körpergrösse). Gestrichelt: Schwelle, ab der ein Sprung zählt. Grüne Punkte: gezählte Sprünge.</p>
+      <label class="slider">Empfindlichkeit
+        <input type="range" id="sensSlider" min="1" max="9" step="1" value="5">
+        <span id="sensVal">5</span>
+      </label>
+      <p class="hint">Höher = zählt auch ganz flache Sprünge (Gefahr: Wackeln wird gezählt). Tiefer = nur deutliche Sprünge (Gefahr: flache Sprünge fehlen).</p>
+      <label class="slider"><input type="checkbox" id="skipSmall" style="flex:0"> Zwischenhüpfer nicht zählen (kleine Hüpfer zwischen den Seildurchgängen)</label>
+    </details>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between;margin-bottom:6px">
+      <b>🧪 Testprotokoll</b>
+      <button class="btn btn-secondary" id="clearLogBtn" style="padding:6px 10px;font-size:.85rem">Löschen</button>
+    </div>
+    <p class="hint" style="margin-bottom:8px">Jeder Durchgang mit Hand-Zählung wird hier festgehalten (nur Zahlen, keine Namen, nur auf diesem Gerät).</p>
+    <table><thead><tr><th>Zeit</th><th>Quelle</th><th>Bahn</th><th>Dauer</th><th>Kamera</th><th>Hand</th><th>Abw.</th><th>Stil</th></tr></thead><tbody id="logBody"></tbody></table>
+    <p class="hint" id="logSummary" style="margin-top:8px"></p>
+    <p class="hint" style="margin-top:8px"><b>Stand der Labortests (simuliertes Video mit starkem Bildzittern, 30 Bilder/s, Dez. 2026):</b>
+      langsam &amp; hoch (1.6/s): exakt · schnell &amp; flach (3.5/s, ca. 3–4 cm): 93–98 % · 3 Personen gleichzeitig: exakt beim Springen,
+      im Stillstand vereinzelt Fehlzählungen · Wettkampftempo (4.5/s, flach): nur mit hoher Bildrate (≥ 40 Bilder/s) brauchbar.
+      👉 <b>Zurzeit zuverlässiger: langsame, hohe Springer.</b> Schnelle, flache Springer brauchen eine hohe Bildrate (oben im Bild angezeigt)
+      und ein ruhig stehendes Gerät. Wie es in der Halle wirklich ist, zeigt erst dein Testprotokoll.</p>
+  </div>
+
+  <p class="version" style="text-align:center">Kamera-Zähler <span id="appVersionLabel">v2026-12-11.1</span></p>
+</div>
+
+<script type="module">
+import { FilesetResolver, PoseLandmarker } from "./lib/vision_bundle.mjs";
+
+const $ = (id) => document.getElementById(id);
+const video = $("video"), overlay = $("overlay"), octx = overlay.getContext("2d");
+const graph = $("graph"), gctx = graph.getContext("2d");
+
+/* ---------- Zustand ---------- */
+let landmarker = null, loadingModel = null;
+let stream = null, facing = "environment", source = null; // "kamera" | "video"
+let duration = 60, remaining = 60, endAt = 0, timerIv = null;
+let phase = "idle"; // idle | countdown | running | done
+let lastTs = -1, frameLoopActive = false, runFrames = 0, fps = null, lastFrameWall = null;
+let nLanes = 1, lanes = [];
+const LANE_COLORS = ["#d97706", "#2563eb", "#db2777"];
+const LANE_NAMES = { 1: ["Person"], 2: ["Links", "Rechts"], 3: ["Links", "Mitte", "Rechts"] };
+
+/* ---------- Zähl-Logik (pro Bahn) ----------
+   Signal: mittlere Höhe von Hüften + Knöcheln im Bild, geteilt durch die Körpergrösse (Schulter–Knöchel).
+   Gezählt wird jede Zacke: vom Tiefpunkt um mehr als die Schwelle hoch, danach wieder deutlich runter.
+   Die Schwelle passt sich an: über dem gemessenen Ruhe-Zittern (4 × Streuung) und mind. 40 %
+   (bzw. 60 % ohne Zwischenhüpfer) der typischen Sprunghöhe. */
+const SENS = { 1: .03, 2: .022, 3: .016, 4: .012, 5: .008, 6: .006, 7: .005, 8: .004, 9: .003 };
+function baseThreshold() { return SENS[$("sensSlider").value]; }
+function median(a) { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0; }
+
+function makeLane(i) {
+  return { i, count: 0, hand: 0, ys: null, scale: null, hist: [], air: false, peak: 0, peaks: [], lastLand: -1e9,
+           graph: [], marks: [], runPeaks: [], lostFrames: 0, noise: null };
+}
+function resetLaneState(L) {
+  Object.assign(L, { count: 0, hand: 0, ys: null, hist: [], air: false, peak: 0, peaks: [], lastLand: -1e9, graph: [], marks: [], runPeaks: [], lostFrames: 0, trough: null, noise: null });
+}
+function poseOk(lm) {
+  const vis = (i) => (lm[i].visibility ?? 1) > 0.5;
+  return vis(23) && vis(24) && vis(27) && vis(28) && (vis(11) || vis(12));
+}
+function processPose(L, lm, t, vh) {
+  const y = (lm[23].y + lm[24].y + lm[27].y + lm[28].y) / 4 * vh;
+  const sh = (lm[11].y + lm[12].y) / 2, an = (lm[27].y + lm[28].y) / 2;
+  const scaleNow = Math.abs(an - sh) * vh;
+  if (scaleNow < 20) return false;
+  L.scale = L.scale == null ? scaleNow : L.scale * 0.95 + scaleNow * 0.05;
+  L.ys = L.ys == null ? y : L.ys * 0.3 + y * 0.7;
+  const v = -L.ys / L.scale; // Körperhöhe in «Körpergrössen», grösser = höher
+
+  // Ruhe-Zittern messen – nur im 3-2-1-Countdown (alle stehen still) bzw. in der 1. Sekunde eines Videos.
+  // Während des Springens nie: sonst würde die Sprungbewegung selbst als «Rauschen» gelten.
+  L.hist.push({ t, v });
+  while (L.hist.length && L.hist[0].t < t - 1000) L.hist.shift();
+  const calm = phase === "countdown" || (source === "video" && phase === "running" && t < 1000);
+  if (calm && L.hist.length >= 8) {
+    const m = L.hist.reduce((q, h) => q + h.v, 0) / L.hist.length;
+    const sd = Math.sqrt(L.hist.reduce((q, h) => q + (h.v - m) ** 2, 0) / L.hist.length);
+    L.noise = L.noise == null ? sd : L.noise * 0.9 + sd * 0.1;
+  }
+
+  // Mindest-Ausschlag einer Zacke: Empfindlichkeit, Rauschen, typische Sprunghöhe
+  // Reihenfolge wichtig: die Rauschgrenze gilt immer, auch wenn die typische Sprunghöhe kleiner wird –
+  // sonst senken Fehlzählungen im Stillstand die Schwelle immer weiter (Aufschaukeln).
+  let hi = baseThreshold();
+  const factor = $("skipSmall").checked ? 0.6 : 0.4;
+  if (L.peaks.length >= 4) hi = Math.max(hi, factor * median(L.peaks));
+  if (L.noise != null) hi = Math.max(hi, Math.min(0.03, 4 * L.noise + 0.002));
+
+  // Zacken zählen: von einem Tiefpunkt um > hi hoch (= abgesprungen), dann wieder deutlich runter (= gelandet)
+  if (L.trough == null) L.trough = v;
+  if (!L.air) {
+    if (v < L.trough) L.trough = v;
+    if (v - L.trough > hi) { L.air = true; L.top = v; }
+  } else {
+    if (v > L.top) L.top = v;
+    const amp = L.top - L.trough;
+    if (L.top - v > Math.max(hi * 0.5, amp * 0.45)) {
+      L.air = false; L.trough = v;
+      if (t - L.lastLand > 160) {
+        L.lastLand = t;
+        L.peaks.push(amp); if (L.peaks.length > 10) L.peaks.shift();
+        if (phase === "running") { L.count++; L.runPeaks.push(amp); $("cam" + L.i).textContent = L.count; L.marks.push(t); }
+      }
+    }
+  }
+  // Langsames Nachführen des Tiefpunkts (z. B. wenn die Person einen Schritt nach vorne/hinten macht)
+  if (!L.air) L.trough += (v - L.trough) * 0.02;
+
+  const disp = v - Math.min(...L.hist.map((h) => h.v));
+  L.graph.push({ t, a: disp, hi });
+  while (L.graph.length && L.graph[0].t < t - 6000) L.graph.shift();
+  while (L.marks.length && L.marks[0] < t - 6000) L.marks.shift();
+  return true;
+}
+
+/* ---------- Bahnen-Anzeige ---------- */
+function buildLanes() {
+  lanes = Array.from({ length: nLanes }, (_, i) => makeLane(i));
+  const box = $("lanes");
+  box.className = "lanes n" + nLanes;
+  box.style.gridTemplateColumns = `repeat(${nLanes}, 1fr)`;
+  box.innerHTML = lanes.map((L) => `
+    <div class="lane" style="--lc:${LANE_COLORS[L.i]}">
+      <div class="lbl"><span class="dot" id="dot${L.i}"></span>${nLanes > 1 ? LANE_NAMES[nLanes][L.i] : "📷 Kamera zählt"}</div>
+      <div class="num" id="cam${L.i}">0</div>
+      <button class="tapbtn" id="tap${L.i}" data-lane="${L.i}" disabled>✋ Hand-Zähler${nLanes === 1 ? " (zum Vergleich bei jedem Sprung tippen)" : ""}<span class="n" id="hand${L.i}">0</span></button>
+      <div class="res" id="res${L.i}"></div>
+    </div>`).join("");
+  box.querySelectorAll(".tapbtn").forEach((b) => b.addEventListener("pointerdown", (e) => {
+    e.preventDefault(); if (phase !== "running") return;
+    const L = lanes[Number(b.dataset.lane)]; L.hand++; $("hand" + L.i).textContent = L.hand;
+  }));
+  $("multiHint").classList.toggle("hidden", nLanes === 1);
+}
+
+/* ---------- Modell ---------- */
+async function ensureModel() {
+  if (landmarker) return landmarker;
+  if (loadingModel) return loadingModel;
+  setStatus("Modell wird geladen …");
+  loadingModel = (async () => {
+    const fileset = { wasmLoaderPath: new URL("./lib/wasm/vision_wasm_internal.js", location.href).href,
+                      wasmBinaryPath: new URL("./lib/wasm/vision_wasm_internal.wasm", location.href).href };
+    const opts = (delegate) => ({
+      baseOptions: { modelAssetPath: "./lib/pose_landmarker_lite.task", delegate },
+      runningMode: "VIDEO", numPoses: 3,
+      minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5
+    });
+    try { landmarker = await PoseLandmarker.createFromOptions(fileset, opts("GPU")); }
+    catch (e) { console.warn("GPU nicht verfügbar, nutze CPU", e); landmarker = await PoseLandmarker.createFromOptions(fileset, opts("CPU")); }
+    return landmarker;
+  })();
+  try { return await loadingModel; } catch (e) { loadingModel = null; setStatus("Modell konnte nicht geladen werden", "bad"); throw e; }
+}
+
+/* ---------- Quellen ---------- */
+async function startCamera() {
+  stopSource();
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } }, audio: false });
+  } catch (e) {
+    setStatus("Keine Kamera-Erlaubnis", "bad");
+    alert("Die Kamera konnte nicht gestartet werden. Bitte den Kamera-Zugriff für diese Seite erlauben.");
+    return;
+  }
+  source = "kamera";
+  video.srcObject = stream; video.removeAttribute("src"); video.loop = false;
+  $("stage").classList.toggle("mirror", facing === "user");
+  await video.play();
+  $("flipBtn").disabled = false;
+  await afterSourceReady();
+}
+function startFile(file) {
+  stopSource();
+  source = "video";
+  video.srcObject = null; video.src = URL.createObjectURL(file); video.loop = false;
+  $("stage").classList.remove("mirror");
+  video.onloadedmetadata = async () => { video.currentTime = 0; await afterSourceReady(); setStatus("Video bereit – Start analysiert das ganze Video"); };
+}
+async function afterSourceReady() {
+  $("placeholder").classList.add("hidden");
+  overlay.width = video.videoWidth; overlay.height = video.videoHeight;
+  await ensureModel();
+  $("startBtn").disabled = false;
+  resetRun();
+  startFrameLoop();
+}
+function stopSource() {
+  if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
+  if (video.src) { URL.revokeObjectURL(video.src); video.removeAttribute("src"); }
+  video.srcObject = null; source = null; frameLoopActive = false; lastTs = -1;
+  $("flipBtn").disabled = true;
+}
+
+/* ---------- Bildschleife ---------- */
+function startFrameLoop() {
+  if (frameLoopActive) return;
+  frameLoopActive = true;
+  const step = () => {
+    if (!frameLoopActive) return;
+    onFrame();
+    if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(step); else requestAnimationFrame(step);
+  };
+  if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(step); else requestAnimationFrame(step);
+}
+// Jede erkannte Person wird der Bahn zugeordnet, in deren Streifen ihre Hüfte steht (in der angezeigten, ggf. gespiegelten Ansicht).
+function assignToLanes(poses) {
+  const mirror = $("stage").classList.contains("mirror");
+  const pick = new Array(nLanes).fill(null);
+  for (const lm of poses) {
+    const hx = (lm[23].x + lm[24].x) / 2, dx = mirror ? 1 - hx : hx;
+    if (dx < 0 || dx >= 1) continue;
+    const li = Math.min(nLanes - 1, Math.floor(dx * nLanes));
+    const center = (li + 0.5) / nLanes, size = Math.abs((lm[27].y + lm[28].y) / 2 - (lm[11].y + lm[12].y) / 2);
+    const score = size - Math.abs(dx - center); // grössere, mittigere Person gewinnt bei zwei in einer Bahn
+    if (!pick[li] || score > pick[li].score) pick[li] = { lm, score };
+  }
+  return pick.map((p) => p && p.lm);
+}
+function onFrame() {
+  if (!landmarker || video.readyState < 2) return;
+  let ts = source === "video" ? video.currentTime * 1000 : performance.now();
+  if (ts <= lastTs) { if (source === "video") return; ts = lastTs + 1; }
+  lastTs = ts;
+  const now = performance.now();
+  if (lastFrameWall != null && source === "kamera") { const f = 1000 / Math.max(1, now - lastFrameWall); fps = fps == null ? f : fps * 0.95 + f * 0.05; }
+  lastFrameWall = now;
+  const res = landmarker.detectForVideo(video, ts);
+  const poses = res.landmarks || [];
+  octx.clearRect(0, 0, overlay.width, overlay.height);
+  drawLaneLines();
+  const perLane = assignToLanes(poses);
+  if (phase === "running") runFrames++;
+  let okCount = 0, problems = [];
+  lanes.forEach((L, i) => {
+    const lm = perLane[i];
+    let ok = false;
+    if (lm) { drawPose(lm, L); ok = poseOk(lm) && processPose(L, lm, ts, video.videoHeight); }
+    if (ok) okCount++;
+    else { if (phase === "running") L.lostFrames++; problems.push(nLanes > 1 ? LANE_NAMES[nLanes][i] : (lm ? "Ganze Person (inkl. Füsse) ins Bild!" : "Keine Person erkannt")); }
+    const dot = $("dot" + i); if (dot) { dot.classList.toggle("ok", ok); dot.classList.toggle("bad", !ok); }
+  });
+  if (phase !== "countdown") {
+    const fpsTxt = fps != null ? ` · ${Math.round(fps)} Bilder/s` : "";
+    if (okCount === nLanes) setStatus((nLanes > 1 ? `${nLanes} Personen erkannt ✓` : (lanes[0].air ? "Person erkannt · ⬆" : "Person erkannt ✓")) + fpsTxt, "ok");
+    else setStatus(nLanes > 1 ? "Nicht erkannt: " + problems.join(", ") : problems[0], "bad");
+  }
+  drawGraph();
+}
+const BONES = [[11,12],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28],[11,13],[13,15],[12,14],[14,16],[27,31],[28,32]];
+function drawPose(lm, L) {
+  const w = overlay.width, h = overlay.height;
+  octx.lineWidth = Math.max(2, w / 300); octx.strokeStyle = LANE_COLORS[L.i];
+  for (const [a, b] of BONES) { octx.beginPath(); octx.moveTo(lm[a].x * w, lm[a].y * h); octx.lineTo(lm[b].x * w, lm[b].y * h); octx.stroke(); }
+  octx.fillStyle = L.air ? "#4ade80" : "#fbbf24";
+  for (const i of [23, 24, 27, 28]) { octx.beginPath(); octx.arc(lm[i].x * w, lm[i].y * h, Math.max(4, w / 150), 0, 7); octx.fill(); }
+}
+function drawLaneLines() {
+  if (nLanes < 2) return;
+  const w = overlay.width, h = overlay.height;
+  octx.save(); octx.setLineDash([14, 10]); octx.lineWidth = Math.max(2, w / 400); octx.strokeStyle = "rgba(255,255,255,.75)";
+  for (let k = 1; k < nLanes; k++) { const x = w * k / nLanes; octx.beginPath(); octx.moveTo(x, 0); octx.lineTo(x, h); octx.stroke(); }
+  octx.restore();
+}
+function drawGraph() {
+  if (!$("detailsBox").open) return;
+  const W = graph.width, H = graph.height;
+  gctx.clearRect(0, 0, W, H);
+  let tEnd = -Infinity; for (const L of lanes) if (L.graph.length) tEnd = Math.max(tEnd, L.graph[L.graph.length - 1].t);
+  if (!isFinite(tEnd)) return;
+  let maxA = 0.03; for (const L of lanes) for (const p of L.graph) maxA = Math.max(maxA, p.a * 1.15, p.hi * 1.3);
+  const t0 = tEnd - 6000;
+  const X = (t) => (t - t0) / 6000 * W, Y = (a) => H - 8 - Math.min(a, maxA) / maxA * (H - 16);
+  for (const L of lanes) {
+    const g = L.graph; if (!g.length) continue;
+    gctx.strokeStyle = LANE_COLORS[L.i]; gctx.globalAlpha = 0.5; gctx.setLineDash([6, 5]); gctx.lineWidth = 1.5;
+    gctx.beginPath(); g.forEach((p, i) => i ? gctx.lineTo(X(p.t), Y(p.hi)) : gctx.moveTo(X(p.t), Y(p.hi))); gctx.stroke();
+    gctx.globalAlpha = 1; gctx.setLineDash([]); gctx.lineWidth = 2.5;
+    gctx.beginPath(); g.forEach((p, i) => i ? gctx.lineTo(X(p.t), Y(p.a)) : gctx.moveTo(X(p.t), Y(p.a))); gctx.stroke();
+    gctx.fillStyle = "#16a34a";
+    for (const m of L.marks) { gctx.beginPath(); gctx.arc(X(m), H - 8 - L.i * 6, 4, 0, 7); gctx.fill(); }
+  }
+}
+
+/* ---------- Ablauf ---------- */
+function fmt(s) { return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); }
+function setStatus(text, kind) { const el = $("status"); el.classList.remove("hidden", "ok", "bad"); if (kind) el.classList.add(kind); el.textContent = text; }
+function renderTimer() { $("timer").textContent = source === "video" && phase === "running" ? fmt(Math.floor(video.currentTime)) : fmt(remaining); }
+
+let audioCtx = null;
+function beep(freq = 880, ms = 180) {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.frequency.value = freq; o.connect(g); g.connect(audioCtx.destination);
+    g.gain.setValueAtTime(0.25, audioCtx.currentTime); g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + ms / 1000);
+    o.start(); o.stop(audioCtx.currentTime + ms / 1000);
+  } catch {}
+}
+let wakeLock = null;
+async function keepAwake(on) {
+  try { if (on && "wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen"); else if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; } } catch {}
+}
+
+function resetRun() {
+  clearInterval(timerIv); timerIv = null;
+  phase = "idle"; remaining = duration; runFrames = 0;
+  lanes.forEach((L) => { resetLaneState(L); $("cam" + L.i).textContent = "0"; $("hand" + L.i).textContent = "0"; $("res" + L.i).innerHTML = ""; });
+  $("startBtn").classList.remove("hidden"); $("stopBtn").classList.add("hidden");
+  setTapEnabled(false); $("countdown").classList.add("hidden");
+  setSetupButtons(true);
+  renderTimer();
+}
+function setTapEnabled(on) { document.querySelectorAll(".lane .tapbtn").forEach((b) => b.disabled = !on); }
+function setSetupButtons(enabled) { document.querySelectorAll(".dur-btn").forEach((b) => b.disabled = !enabled); }
+
+async function startRun() {
+  if (!source) return;
+  resetRun();
+  setSetupButtons(false);
+  $("startBtn").classList.add("hidden"); $("stopBtn").classList.remove("hidden");
+  setTapEnabled(true);
+  if (source === "video") {
+    video.currentTime = 0; lastTs = -1; lanes.forEach(resetLaneState);
+    phase = "running";
+    await video.play();
+    video.onended = () => finishRun();
+    timerIv = setInterval(renderTimer, 250);
+    return;
+  }
+  keepAwake(true);
+  lanes.forEach((L) => { L.noise = null; L.hist = []; });
+  phase = "countdown";
+  const cd = $("countdown"); cd.classList.remove("hidden");
+  for (const n of [3, 2, 1]) {
+    if (phase !== "countdown") return;
+    cd.textContent = n; beep(660, 120);
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  if (phase !== "countdown") return;
+  cd.classList.add("hidden"); beep(1046, 300);
+  phase = "running";
+  endAt = Date.now() + duration * 1000;
+  timerIv = setInterval(() => {
+    remaining = Math.max(0, Math.ceil((endAt - Date.now()) / 1000)); renderTimer();
+    if (remaining <= 0) finishRun();
+  }, 100);
+}
+function finishRun() {
+  if (phase !== "running" && phase !== "countdown") return;
+  const wasRunning = phase === "running";
+  clearInterval(timerIv); timerIv = null;
+  phase = "done";
+  if (source === "video") video.pause();
+  else { beep(523, 500); keepAwake(false); }
+  $("countdown").classList.add("hidden");
+  $("startBtn").classList.remove("hidden"); $("stopBtn").classList.add("hidden");
+  setTapEnabled(false); setSetupButtons(true);
+  if (!wasRunning) return;
+  const secs = source === "video" ? Math.round(video.currentTime) : duration - remaining;
+  for (const L of lanes) {
+    const st = jumpStyle(L.hand || L.count, secs, median(L.runPeaks));
+    let html = st ? `<span style="color:var(--muted)">Stil: ${st.label} (${st.rate.toFixed(1)}/s, Höhe ${Math.round(st.height * 100)} %)</span><br>` : "";
+    // Faustregel aus den Tests: pro Sprung braucht es mind. ~10 Bilder
+    if (st && source === "kamera" && fps != null && fps < st.rate * 10) html += `<span class="diff-bad">⚠️ Nur ${Math.round(fps)} Bilder/s – für ${st.rate.toFixed(1)} Sprünge/s knapp, Zählung evtl. zu tief</span><br>`;
+    if (L.hand > 0) {
+      const d = L.count - L.hand, pct = Math.abs(d) / L.hand * 100;
+      html += `<span class="${pct <= 3 ? "diff-ok" : "diff-bad"}">Abweichung ${d > 0 ? "+" : ""}${d} (${pct.toFixed(1)} %)</span>`;
+      addLog({ ts: Date.now(), src: source, lane: nLanes > 1 ? LANE_NAMES[nLanes][L.i] : "–", secs, cam: L.count, hand: L.hand, rate: st ? st.rate : null, height: st ? st.height : null });
+    }
+    if (runFrames && L.lostFrames / runFrames > 0.05) html += `<br><span class="diff-bad">⚠️ zeitweise nicht erkannt (${Math.round(L.lostFrames / runFrames * 100)} %) – unsicher</span>`;
+    $("res" + L.i).innerHTML = html;
+  }
+}
+
+/* ---------- Sprungstil ----------
+   schnell ab 2.5 Sprüngen/s, hoch ab 5 % der Körpergrösse (Schulter–Knöchel, ca. 6 cm bei Jugendlichen) */
+const STYLES = ["langsam & hoch", "langsam & flach", "schnell & hoch", "schnell & flach"];
+function jumpStyle(n, secs, height) {
+  if (!n || !secs || !height) return null;
+  const rate = n / secs, fast = rate >= 2.5, high = height >= 0.05;
+  return { rate, height, label: (fast ? "schnell" : "langsam") + " & " + (high ? "hoch" : "flach") };
+}
+
+/* ---------- Testprotokoll ---------- */
+const LOG_KEY = "seilkamera_testlog";
+function loadLog() { try { return JSON.parse(localStorage.getItem(LOG_KEY)) || []; } catch { return []; } }
+function addLog(e) { const l = loadLog(); l.unshift(e); localStorage.setItem(LOG_KEY, JSON.stringify(l.slice(0, 300))); renderLog(); }
+function renderLog() {
+  const l = loadLog();
+  $("logBody").innerHTML = l.map((e) => {
+    const d = e.cam - e.hand, t = new Date(e.ts);
+    return `<tr><td>${t.toLocaleDateString("de-CH", { day: "2-digit", month: "2-digit" })} ${t.toLocaleTimeString("de-CH", { hour: "2-digit", minute: "2-digit" })}</td><td>${e.src === "video" ? "Video" : "Kamera"}</td><td>${e.lane || "–"}</td><td>${e.secs} s</td><td>${e.cam}</td><td>${e.hand}</td><td>${d > 0 ? "+" : ""}${d}</td><td>${e.rate != null ? jumpStyle(e.hand, e.secs, e.height).label : "–"}</td></tr>`;
+  }).join("") || `<tr><td colspan="8" class="hint">Noch keine Tests</td></tr>`;
+  if (l.length) {
+    const tot = l.reduce((s, e) => s + e.hand, 0), err = l.reduce((s, e) => s + Math.abs(e.cam - e.hand), 0);
+    const exact = l.filter((e) => Math.abs(e.cam - e.hand) <= Math.max(1, e.hand * 0.02)).length;
+    let html = `<b>Gesamt:</b> ${l.length} Tests · mittlere Abweichung ${(err / tot * 100).toFixed(1)} % · ${exact} von ${l.length} auf ±2 % genau`;
+    // Genauigkeit pro Sprungstil
+    const groups = {};
+    for (const e of l) {
+      if (e.rate == null || !e.hand) continue;
+      const k = jumpStyle(e.hand, e.secs, e.height).label;
+      (groups[k] = groups[k] || { n: 0, tot: 0, err: 0 });
+      groups[k].n++; groups[k].tot += e.hand; groups[k].err += Math.abs(e.cam - e.hand);
+    }
+    const rows = STYLES.filter((k) => groups[k]).map((k) => ({ k, ...groups[k], pct: groups[k].err / groups[k].tot * 100 }));
+    if (rows.length) {
+      html += "<br>" + rows.map((r) => `<b>${r.k}:</b> ${r.pct.toFixed(1)} % Abweichung (${r.n} Test${r.n > 1 ? "s" : ""})`).join(" · ");
+      const solid = rows.filter((r) => r.n >= 2).sort((p, q) => p.pct - q.pct);
+      if (solid.length >= 2) html += `<br>👉 <b>Zurzeit am zuverlässigsten: ${solid[0].k}</b> (${solid[0].pct.toFixed(1)} %), am unsichersten: ${solid[solid.length - 1].k} (${solid[solid.length - 1].pct.toFixed(1)} %)`;
+      else html += `<br>Für einen Vergleich der Stile braucht es pro Stil mindestens 2 Tests.`;
+    }
+    $("logSummary").innerHTML = html;
+  } else $("logSummary").textContent = "";
+}
+
+/* ---------- Bedienung ---------- */
+document.querySelectorAll("#durRow .dur-btn").forEach((b) => b.addEventListener("click", () => {
+  if (phase === "running" || phase === "countdown") return;
+  document.querySelectorAll("#durRow .dur-btn").forEach((x) => x.classList.toggle("active", x === b));
+  duration = Number(b.dataset.sec); remaining = duration; renderTimer();
+}));
+document.querySelectorAll(".person-btn").forEach((b) => b.addEventListener("click", () => {
+  if (phase === "running" || phase === "countdown") return;
+  document.querySelectorAll(".person-btn").forEach((x) => x.classList.toggle("active", x === b));
+  nLanes = Number(b.dataset.n); buildLanes(); resetRun();
+}));
+$("camBtn").addEventListener("click", startCamera);
+$("flipBtn").addEventListener("click", () => { facing = facing === "user" ? "environment" : "user"; startCamera(); });
+$("fileBtn").addEventListener("click", () => $("fileInput").click());
+$("fileInput").addEventListener("change", (e) => { const f = e.target.files[0]; if (f) startFile(f); e.target.value = ""; });
+$("startBtn").addEventListener("click", () => { beep(1, 1); startRun(); });
+$("stopBtn").addEventListener("click", finishRun);
+$("resetBtn").addEventListener("click", () => { if (source === "video") { video.pause(); video.currentTime = 0; } keepAwake(false); resetRun(); });
+$("sensSlider").addEventListener("input", () => $("sensVal").textContent = $("sensSlider").value);
+$("clearLogBtn").addEventListener("click", () => { if (confirm("Testprotokoll löschen?")) { localStorage.removeItem(LOG_KEY); renderLog(); } });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && phase === "running") keepAwake(true); });
+
+buildLanes(); renderLog(); renderTimer();
+ensureModel().then(() => { if (!source) $("status").classList.add("hidden"); }).catch(() => {});
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("../sw.js", { scope: "../" }).catch(() => {});
+</script>
+</body>
+</html>
