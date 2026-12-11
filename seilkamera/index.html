@@ -68,6 +68,12 @@
   .lane .res { font-size: .95rem; font-weight: 700; margin-top: 6px; min-height: 1.2em; }
   .lane .res .diff-ok { color: var(--ok); } .lane .res .diff-bad { color: var(--bad); }
   .lanes.n3 .num { font-size: 3rem; }
+  .lane .who { width: 100%; margin-bottom: 6px; font: inherit; padding: 8px; border-radius: 8px; border: 2px solid var(--control-border); background: var(--card); color: var(--text); }
+  .lane .save { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+  .lane .save input { width: 90px; font: inherit; font-size: 1.2rem; font-weight: 800; text-align: center; padding: 6px; border-radius: 8px; border: 2px solid var(--control-border); background: var(--card); color: var(--text); }
+  .lane .save .btn { width: 100%; margin-top: 8px; }
+  .lane .save .msg { font-size: .9rem; margin-top: 6px; }
+  #classRow select { font: inherit; padding: 8px; border-radius: 8px; border: 2px solid var(--control-border); background: var(--card); color: var(--text); min-width: 180px; }
   .hidden { display: none !important; }
   a { color: inherit; }
 </style>
@@ -97,6 +103,10 @@
     <button class="dur-btn person-btn active" data-n="1">1 Person</button>
     <button class="dur-btn person-btn" data-n="2">2 Personen</button>
     <button class="dur-btn person-btn" data-n="3">3 Personen</button>
+  </div>
+  <div class="row" id="classRow">
+    <b style="margin-right:4px">Klasse:</b>
+    <select id="classSelect"><option value="">Ohne Klasse (Name eintippen)</option></select>
   </div>
   <p class="hint hidden" id="multiHint" style="margin:-4px 0 12px">Bei mehreren Personen: nebeneinander mit gut 1 m Abstand, jede bleibt in «ihrem» Streifen (links / Mitte / rechts) und darf sich nicht mit den anderen überdecken. Kamera eher frontal und etwas weiter weg.</p>
 
@@ -154,7 +164,7 @@
       und ein ruhig stehendes Gerät. Wie es in der Halle wirklich ist, zeigt erst dein Testprotokoll.</p>
   </div>
 
-  <p class="version" style="text-align:center">Kamera-Zähler <span id="appVersionLabel">v2026-12-11.1</span></p>
+  <p class="version" style="text-align:center">Kamera-Zähler <span id="appVersionLabel">v2026-12-11.2</span></p>
 </div>
 
 <script type="module">
@@ -257,11 +267,19 @@ function buildLanes() {
   box.style.gridTemplateColumns = `repeat(${nLanes}, 1fr)`;
   box.innerHTML = lanes.map((L) => `
     <div class="lane" style="--lc:${LANE_COLORS[L.i]}">
+      ${whoMarkup(L.i)}
       <div class="lbl"><span class="dot" id="dot${L.i}"></span>${nLanes > 1 ? LANE_NAMES[nLanes][L.i] : "📷 Kamera zählt"}</div>
       <div class="num" id="cam${L.i}">0</div>
       <button class="tapbtn" id="tap${L.i}" data-lane="${L.i}" disabled>✋ Hand-Zähler${nLanes === 1 ? " (zum Vergleich bei jedem Sprung tippen)" : ""}<span class="n" id="hand${L.i}">0</span></button>
       <div class="res" id="res${L.i}"></div>
+      <div class="save hidden" id="save${L.i}">
+        <label>Sprünge <input type="number" inputmode="numeric" min="0" id="saveN${L.i}"></label>
+        <button class="btn btn-start" id="saveBtn${L.i}" data-lane="${L.i}">💾 Versuch als Note speichern</button>
+        <div class="msg" id="saveMsg${L.i}"></div>
+      </div>
     </div>`).join("");
+  box.querySelectorAll(".save .btn").forEach((b) => b.addEventListener("click", () => saveAttempt(lanes[Number(b.dataset.lane)])));
+  box.querySelectorAll(".who").forEach((el) => el.addEventListener(el.tagName === "SELECT" ? "change" : "input", () => updateSaveState()));
   box.querySelectorAll(".tapbtn").forEach((b) => b.addEventListener("pointerdown", (e) => {
     e.preventDefault(); if (phase !== "running") return;
     const L = lanes[Number(b.dataset.lane)]; L.hand++; $("hand" + L.i).textContent = L.hand;
@@ -441,7 +459,7 @@ async function keepAwake(on) {
 function resetRun() {
   clearInterval(timerIv); timerIv = null;
   phase = "idle"; remaining = duration; runFrames = 0;
-  lanes.forEach((L) => { resetLaneState(L); $("cam" + L.i).textContent = "0"; $("hand" + L.i).textContent = "0"; $("res" + L.i).innerHTML = ""; });
+  lanes.forEach((L) => { resetLaneState(L); $("cam" + L.i).textContent = "0"; $("hand" + L.i).textContent = "0"; $("res" + L.i).innerHTML = ""; $("save" + L.i).classList.add("hidden"); });
   $("startBtn").classList.remove("hidden"); $("stopBtn").classList.add("hidden");
   setTapEnabled(false); $("countdown").classList.add("hidden");
   setSetupButtons(true);
@@ -452,6 +470,7 @@ function setSetupButtons(enabled) { document.querySelectorAll(".dur-btn").forEac
 
 async function startRun() {
   if (!source) return;
+  advanceSavedLanes();
   resetRun();
   setSetupButtons(false);
   $("startBtn").classList.add("hidden"); $("stopBtn").classList.remove("hidden");
@@ -506,7 +525,14 @@ function finishRun() {
     }
     if (runFrames && L.lostFrames / runFrames > 0.05) html += `<br><span class="diff-bad">⚠️ zeitweise nicht erkannt (${Math.round(L.lostFrames / runFrames * 100)} %) – unsicher</span>`;
     $("res" + L.i).innerHTML = html;
+    // Speichern nur auf Knopfdruck; Zahl ist vorbelegt mit der Kamera-Zählung und kann korrigiert werden
+    L.savedFor = null; L.camFinal = L.count; L.early = source === "kamera" && remaining > 0;
+    $("saveN" + L.i).value = L.count;
+    $("saveMsg" + L.i).innerHTML = (L.hand > 0 ? `Hand-Zählung: ${L.hand} – bei Bedarf oben eintragen.<br>` : "") +
+      (L.early ? `<span class="diff-bad">Vorzeitig gestoppt (${secs} von ${duration} s).</span>` : "");
+    $("save" + L.i).classList.remove("hidden");
   }
+  updateSaveState();
 }
 
 /* ---------- Sprungstil ----------
@@ -516,6 +542,89 @@ function jumpStyle(n, secs, height) {
   if (!n || !secs || !height) return null;
   const rate = n / secs, fast = rate >= 2.5, high = height >= 0.05;
   return { rate, height, label: (fast ? "schnell" : "langsam") + " & " + (high ? "hoch" : "flach") };
+}
+
+/* ---------- Speichern in die Leistungen der Sportlehrer-Toolbox ----------
+   Gleiche Daten wie die Haupt-App (gleiche Herkunft → gleicher localStorage): Klassen spt_classes_v2,
+   aktive Klasse spt_active_class, Leistungen spt_history_v2 (pro Schüler-ID). Der Eintrag entspricht
+   «In Leistungen speichern» im Seilspringen-Tool (tool "Seilspringen", label "Seilspringen 60s").
+   Der Verlauf wird direkt vor dem Schreiben frisch gelesen, damit nichts überschrieben wird. */
+const CLASSES_KEY = "spt_classes_v2", ACTIVE_CLASS_KEY = "spt_active_class", HISTORY_KEY = "spt_history_v2";
+function loadJSON(key, fallback) { try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) : fallback; } catch { return fallback; } }
+function escapeHtml(str) { return String(str ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"); }
+function uid() { return Date.now() + "_" + Math.random().toString(36).slice(2, 9); }
+function todayISO() { return new Date().toISOString().slice(0, 10); } // wie Haupt-App
+function firstNumber(text) { const m = String(text || "").match(/-?\d+(?:[.,]\d+)?/); return m ? Number(m[0].replace(",", ".")) : null; }
+let classes = {};
+function loadClasses() {
+  const raw = loadJSON(CLASSES_KEY, {}) || {};
+  classes = {};
+  for (const c of Object.keys(raw)) classes[c] = (Array.isArray(raw[c]) ? raw[c] : []).filter((st) => st && st.id && st.name);
+}
+function renderClassSelect() {
+  loadClasses();
+  const sel = $("classSelect"), names = Object.keys(classes);
+  sel.innerHTML = '<option value="">Ohne Klasse (Name eintippen)</option>' + names.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)} (${classes[c].length})</option>`).join("");
+  let active = null; try { active = localStorage.getItem(ACTIVE_CLASS_KEY); } catch {}
+  sel.value = active && classes[active] ? active : "";
+}
+function currentClass() { return $("classSelect").value || null; }
+function whoMarkup(i) {
+  const cls = currentClass();
+  if (!cls) return `<input class="who" id="who${i}" placeholder="Name (zum Speichern)" autocomplete="off">`;
+  const list = classes[cls] || [];
+  return `<select class="who" id="who${i}"><option value="">– Schüler:in wählen –</option>` +
+    list.map((st, k) => `<option value="${escapeHtml(st.id)}"${k === i ? " selected" : ""}>${escapeHtml(st.name)}</option>`).join("") + `</select>`;
+}
+// Wer springt auf Bahn i? → { sid, name } wie personOf() der Haupt-App (frei eingetippte Namen: "n:<Name>",
+// ausser der Name kommt in den Klassen genau einmal vor)
+function personFor(i) {
+  const el = $("who" + i); if (!el) return null;
+  const cls = currentClass();
+  if (cls) { const st = (classes[cls] || []).find((x) => x.id === el.value); return st ? { sid: st.id, name: st.name } : null; }
+  const name = el.value.trim(); if (!name) return null;
+  const matches = Object.values(classes).flat().filter((st) => st.name === name);
+  return { sid: matches.length === 1 ? matches[0].id : "n:" + name, name };
+}
+function seilLabel() { return `Seilspringen ${duration}s`; }
+function updateSaveState() {
+  for (const L of lanes) {
+    const btn = $("saveBtn" + L.i); if (!btn) continue;
+    const p = personFor(L.i);
+    if (L.savedFor) { btn.disabled = true; btn.textContent = "✓ Gespeichert"; continue; }
+    btn.disabled = !p;
+    btn.textContent = p ? `💾 Versuch als Note speichern – ${p.name}` : "💾 Zuerst oben Schüler:in wählen";
+  }
+}
+function saveAttempt(L) {
+  const p = personFor(L.i); if (!p || L.savedFor) return;
+  const n = Math.round(Number($("saveN" + L.i).value));
+  if (!Number.isFinite(n) || n < 0) { alert("Bitte eine gültige Anzahl Sprünge eintragen."); return; }
+  if (L.early && !confirm(`Der Versuch wurde vorzeitig gestoppt. Trotzdem ${n} Sprünge für ${p.name} als Note speichern?`)) return;
+  const label = seilLabel(), today = todayISO();
+  const history = loadJSON(HISTORY_KEY, {}) || {};
+  const prev = (history[p.sid] || []).filter((en) => en.label === label && en.date < today).sort((a, b) => (a.date < b.date ? 1 : -1))[0];
+  const detail = `${n} Sprünge (${n === L.camFinal ? "Kamera gezählt" : "Kamera, korrigiert"})`;
+  (history[p.sid] = history[p.sid] || []).push({ id: uid(), date: today, name: p.name, tool: "Seilspringen", label, detail });
+  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(history)); }
+  catch { alert("Speichern fehlgeschlagen (Speicher voll oder privater Modus)."); return; }
+  L.savedFor = p.sid;
+  const pn = prev ? firstNumber(prev.detail) : null;
+  const diff = pn != null ? ` (${n - pn > 0 ? "+" : ""}${n - pn} gegenüber letztem Mal)` : "";
+  $("saveMsg" + L.i).innerHTML = `<span class="diff-ok">✓ ${escapeHtml(p.name)}: ${n} Sprünge gespeichert${diff}</span>`;
+  // Nächste Gruppe vorwählen (1 Person: nächste:r Schüler:in; 3 Personen: drei weiter)
+  const sel = $("who" + L.i);
+  if (sel && sel.tagName === "SELECT" && sel.selectedIndex > 0 && sel.selectedIndex + nLanes < sel.options.length) sel.dataset.next = sel.options[sel.selectedIndex + nLanes].value;
+  updateSaveState();
+}
+// Beim nächsten Start wird die vorgemerkte nächste Gruppe ausgewählt
+function advanceSavedLanes() {
+  for (const L of lanes) {
+    const sel = $("who" + L.i);
+    if (L.savedFor && sel && sel.dataset.next) { sel.value = sel.dataset.next; delete sel.dataset.next; }
+    L.savedFor = null;
+  }
+  updateSaveState();
 }
 
 /* ---------- Testprotokoll ---------- */
@@ -573,7 +682,8 @@ $("sensSlider").addEventListener("input", () => $("sensVal").textContent = $("se
 $("clearLogBtn").addEventListener("click", () => { if (confirm("Testprotokoll löschen?")) { localStorage.removeItem(LOG_KEY); renderLog(); } });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && phase === "running") keepAwake(true); });
 
-buildLanes(); renderLog(); renderTimer();
+$("classSelect").addEventListener("change", () => { if (phase === "running" || phase === "countdown") return; buildLanes(); resetRun(); });
+renderClassSelect(); buildLanes(); renderLog(); renderTimer();
 ensureModel().then(() => { if (!source) $("status").classList.add("hidden"); }).catch(() => {});
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("../sw.js", { scope: "../" }).catch(() => {});
